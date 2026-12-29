@@ -1,3 +1,5 @@
+const mongoose = require('mongoose');
+
 const Product = require('../models/product');
 
 exports.getAddProduct = (req, res, next) => {
@@ -9,16 +11,14 @@ exports.getAddProduct = (req, res, next) => {
 };
 
 exports.postAddProduct = (req, res, next) => {
-  const { title, imageUrl, description } = req.body;
-  const price = parseFloat(req.body.price);
-  const product = new Product(
-    title,
-    price,
-    description,
-    imageUrl,
-    null,
-    req.user._id
-  );
+  const { title, imageUrl, price, description } = req.body;
+  const product = new Product({
+    title: title,
+    price: price,
+    description: description,
+    imageUrl: imageUrl,
+    userId: req.user // Mongoose picks the _id from the user document
+  });
   product
     .save()
     .then(() => res.redirect('/admin/products'))
@@ -27,10 +27,11 @@ exports.postAddProduct = (req, res, next) => {
 
 exports.getEditProduct = (req, res, next) => {
   const editMode = req.query.edit;
-  if (!editMode) {
+  const prodId = req.params.productId;
+  if (!editMode || !mongoose.isValidObjectId(prodId)) {
     return res.redirect('/');
   }
-  Product.findById(req.params.productId)
+  Product.findById(prodId)
     .then(product => {
       if (!product) {
         return res.redirect('/');
@@ -46,23 +47,27 @@ exports.getEditProduct = (req, res, next) => {
 };
 
 exports.postEditProduct = (req, res, next) => {
-  const { productId, title, imageUrl, description } = req.body;
-  const product = new Product(
-    title,
-    parseFloat(req.body.price),
-    description,
-    imageUrl,
-    productId,
-    req.user._id
-  );
-  product
-    .save()
-    .then(() => res.redirect('/admin/products'))
+  const { productId, title, imageUrl, price, description } = req.body;
+
+  Product.findById(productId)
+    .then(product => {
+      if (!product) {
+        return res.redirect('/admin/products');
+      }
+      // Changing fields on a fetched document and calling save() updates it.
+      product.title = title;
+      product.price = price;
+      product.description = description;
+      product.imageUrl = imageUrl;
+      return product.save().then(() => res.redirect('/admin/products'));
+    })
     .catch(next);
 };
 
 exports.getProducts = (req, res, next) => {
-  Product.fetchAll()
+  Product.find()
+    // .select('title price -_id')
+    // .populate('userId', 'name')
     .then(products => {
       res.render('admin/products', {
         prods: products,
@@ -74,7 +79,7 @@ exports.getProducts = (req, res, next) => {
 };
 
 exports.postDeleteProduct = (req, res, next) => {
-  Product.deleteById(req.body.productId)
+  Product.findByIdAndDelete(req.body.productId)
     .then(() => res.redirect('/admin/products'))
     .catch(next);
 };

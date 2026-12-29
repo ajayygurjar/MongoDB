@@ -1,137 +1,70 @@
-const { ObjectId } = require('mongodb');
-const getDb = require('../util/database').getDb;
+const mongoose = require('mongoose');
 
-class User {
-  constructor(username, email, cart, id) {
-    this.name = username;
-    this.email = email;
-    this.cart = cart && cart.items ? cart : { items: [] }; // {items: [{productId, quantity}]}
-    this._id = id;
+const Schema = mongoose.Schema;
+
+const userSchema = new Schema({
+  name: {
+    type: String,
+    required: true
+  },
+  email: {
+    type: String,
+    required: true
+  },
+  // The cart is embedded in the user; each item references a product.
+  cart: {
+    items: [
+      {
+        productId: {
+          type: Schema.Types.ObjectId,
+          ref: 'Product',
+          required: true
+        },
+        quantity: { type: Number, required: true }
+      }
+    ]
   }
+});
 
-  save() {
-    const { _id, ...doc } = this;
-    return getDb()
-      .collection('users')
-      .insertOne(doc)
-      .then(result => {
-        this._id = result.insertedId;
-        return result;
-      });
+// Instance methods must be regular functions so `this` is the user document.
+
+userSchema.methods.addToCart = function(product) {
+  const cartItem = this.cart.items.find(cp => {
+    return cp.productId.toString() === product._id.toString();
+  });
+
+  if (cartItem) {
+    cartItem.quantity += 1;
+  } else {
+    this.cart.items.push({ productId: product._id, quantity: 1 });
   }
+  return this.save();
+};
 
-  // Overwrites the embedded cart document of this user.
-  saveCart(items) {
-    this.cart = { items };
-    return getDb()
-      .collection('users')
-      .updateOne({ _id: new ObjectId(this._id) }, { $set: { cart: this.cart } });
-  }
+userSchema.methods.removeFromCart = function(productId) {
+  this.cart.items = this.cart.items.filter(item => {
+    return item.productId.toString() !== productId.toString();
+  });
+  return this.save();
+};
 
-  addToCart(product) {
-    const cartProductIndex = this.cart.items.findIndex(cp => {
-      return cp.productId.toString() === product._id.toString();
-    });
-    const updatedCartItems = this.cart.items.map(i => ({ ...i }));
+userSchema.methods.clearCart = function() {
+  this.cart = { items: [] };
+  return this.save();
+};
 
-    if (cartProductIndex >= 0) {
-      updatedCartItems[cartProductIndex].quantity += 1;
-    } else {
-      // Only a reference + quantity is stored, not the whole product.
-      updatedCartItems.push({
-        productId: new ObjectId(product._id),
-        quantity: 1
-      });
+// Returns the cart items with productId populated with the full product.
+// Items whose product was deleted populate as null; those are removed from
+// the stored cart as well.
+userSchema.methods.getCartItems = function() {
+  return this.populate('cart.items.productId').then(user => {
+    const validItems = user.cart.items.filter(i => i.productId);
+    if (validItems.length === user.cart.items.length) {
+      return validItems;
     }
-    return this.saveCart(updatedCartItems);
-  }
+    user.cart.items = validItems;
+    return user.save().then(() => user.cart.items);
+  });
+};
 
-  // Returns the cart items merged with the live product data.
-  getCart() {
-    const productIds = this.cart.items.map(i => i.productId);
-    return getDb()
-      .collection('products')
-      .find({ _id: { $in: productIds } })
-      .toArray()
-      .then(products => {
-        const cartProducts = products.map(p => {
-          return {
-            ...p,
-            quantity: this.cart.items.find(i => {
-              return i.productId.toString() === p._id.toString();
-            }).quantity
-          };
-        });
-        // Challenge from the "Removing Deleted Items From the Cart" lecture:
-        // if a product in the cart was deleted from the products collection,
-        // drop it from the stored cart as well.
-        if (products.length === this.cart.items.length) {
-          return cartProducts;
-        }
-        const existingIds = products.map(p => p._id.toString());
-        const cleanedItems = this.cart.items.filter(i =>
-          existingIds.includes(i.productId.toString())
-        );
-        return this.saveCart(cleanedItems).then(() => cartProducts);
-      });
-  }
-
-  deleteItemFromCart(productId) {
-    const updatedCartItems = this.cart.items.filter(item => {
-      return item.productId.toString() !== productId.toString();
-    });
-    return this.saveCart(updatedCartItems);
-  }
-
-  // Orders live in their own collection and hold a snapshot of the products
-  // plus some embedded user data.
-  addOrder() {
-    const db = getDb();
-    return this.getCart()
-      .then(products => {
-        if (products.length === 0) {
-          return null;
-        }
-        const order = {
-          items: products,
-          user: {
-            _id: new ObjectId(this._id),
-            name: this.name,
-            email: this.email
-          }
-        };
-        return db.collection('orders').insertOne(order);
-      })
-      .then(() => this.saveCart([]));
-  }
-
-  getOrders() {
-    return getDb()
-      .collection('orders')
-      .find({ 'user._id': new ObjectId(this._id) })
-      .toArray();
-  }
-
-  static findById(userId) {
-    return getDb()
-      .collection('users')
-      .findOne({ _id: new ObjectId(userId) });
-  }
-
-  // There is no authentication in this module, so the app works with one
-  // default user. Create it on first start instead of adding it by hand in Compass.
-  static findOrCreateDefault() {
-    return getDb()
-      .collection('users')
-      .findOne()
-      .then(user => {
-        if (user) {
-          return user;
-        }
-        const newUser = new User('Max', 'max@test.com', { items: [] });
-        return newUser.save().then(() => newUser);
-      });
-  }
-}
-
-module.exports = User;
+module.exports = mongoose.model('User', userSchema);

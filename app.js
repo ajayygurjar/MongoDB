@@ -1,9 +1,9 @@
 const path = require('path');
 
 const express = require('express');
+const mongoose = require('mongoose');
 
 const errorController = require('./controllers/error');
-const mongoConnect = require('./util/database').mongoConnect;
 const User = require('./models/user');
 
 const app = express();
@@ -19,12 +19,12 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 let defaultUserId;
 
-// Load the (single, default) user for every request and store a real User
-// object on the request, so the model methods (addToCart, ...) are available.
+// Load the (single, default) user for every request. This is a full Mongoose
+// document, so its methods (addToCart, ...) are available in the controllers.
 app.use((req, res, next) => {
   User.findById(defaultUserId)
     .then(user => {
-      req.user = new User(user.name, user.email, user.cart, user._id);
+      req.user = user;
       next();
     })
     .catch(next);
@@ -40,10 +40,24 @@ app.use((err, req, res, next) => {
   res.status(500).send('Something went wrong!');
 });
 
+const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27018/shop';
 const port = process.env.PORT || 3000;
 
-mongoConnect()
-  .then(() => User.findOrCreateDefault())
+// Mongoose manages the one shared connection behind the scenes.
+mongoose
+  .connect(uri, { serverSelectionTimeoutMS: 5000 })
+  .then(() => User.findOne())
+  .then(user => {
+    // There is no authentication yet, so create one default user on first start.
+    if (user) {
+      return user;
+    }
+    return new User({
+      name: 'Max',
+      email: 'max@test.com',
+      cart: { items: [] }
+    }).save();
+  })
   .then(user => {
     defaultUserId = user._id;
     app.listen(port, () => {
