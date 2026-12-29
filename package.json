@@ -1,0 +1,21 @@
+{
+  "name": "node-mongodb-shop",
+  "version": "1.0.0",
+  "description": "Shop app from the 'Working with NoSQL & Using MongoDB' course module, using the native MongoDB driver",
+  "main": "app.js",
+  "scripts": {
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "start": "nodemon --env-file-if-exists=.env app.js",
+    "start-server": "node --env-file-if-exists=.env app.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "ejs": "^7.0.2",
+    "express": "^5.3.0",
+    "mongodb": "^7.10.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.15"
+  }
+}
